@@ -18,6 +18,7 @@ export default function BatchRecordsPage() {
   const [form, setForm] = useState({ date: localDate(), payType: 'Buying', employeeId: '', shiftId: '', cashMode: '', reason: '', rows: [emptyRow()] });
   const [options, setOptions] = useState({ users: [], currencies: [], shifts: [] });
   const [addCount, setAddCount] = useState(1);
+  const [bulkValues, setBulkValues] = useState({ currency: '', unit: '', rate: '', amount: '' });
   const [preview, setPreview] = useState(null);
   const [batchId, setBatchId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,6 +51,19 @@ export default function BatchRecordsPage() {
     setPreview(null);
     setMessage('');
     setIssues([]);
+  }
+  function randomizeTimes() {
+    const start = 10 * 60 * 60;
+    const end = 19 * 60 * 60;
+    const seconds = new Set();
+    while (seconds.size < form.rows.length) {
+      seconds.add(start + Math.floor(Math.random() * (end - start + 1)));
+    }
+    const times = [...seconds].sort((a, b) => a - b).map((value) =>
+      [Math.floor(value / 3600), Math.floor(value / 60) % 60, value % 60]
+        .map((part) => String(part).padStart(2, '0')).join(':')
+    );
+    change('rows', form.rows.map((row, index) => ({ ...row, time: times[index] })));
   }
   async function findCustomer(index) {
     const row = form.rows[index];
@@ -131,6 +145,29 @@ export default function BatchRecordsPage() {
           <label className="sm:col-span-2">เหตุผลที่ลงบิลย้อนหลัง<input maxLength={1000} value={form.reason} onChange={(e) => change('reason', e.target.value)} className={inputClass} placeholder="เช่น หน้าร้านมีลูกค้าต่อเนื่อง จึงบันทึกภายหลัง" /></label>
           <p className="sm:col-span-2 lg:col-span-4 text-sm text-gray-600">การปรับยอดใช้วิธีรับ/จ่ายของแต่ละบิล และปรับเฉพาะกะที่เลือก ยอดนับปิดกะและยอดเปิดกะถัดไปยังคงเป็นยอดที่เคยนับจริง</p>
         </div>
+        <section className="border border-blue-200 rounded p-4 bg-blue-50 space-y-3" aria-labelledby="bulk-values-heading">
+          <h2 id="bulk-values-heading" className="font-semibold">กรอกข้อมูลเดียวกันทุกบิล</h2>
+          <p className="text-sm text-gray-600">ใส่ข้อมูลแล้วกดปุ่มเพื่อแทนที่ข้อมูลทั้ง 4 ช่องในทุกบิลที่แสดงอยู่ จำนวนเงินเป็นยอดต่อบิล และยังแก้ไขแต่ละบิลแยกได้</p>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+            <label>สกุลเงิน<select value={bulkValues.currency} onChange={(e) => setBulkValues((v) => ({ ...v, currency: e.target.value }))} className={inputClass}>
+              <option value="">เลือกสกุลเงิน</option>{options.currencies.filter((c) => c !== settlementCurrency).map((c) => <option key={c}>{c}</option>)}
+            </select></label>
+            <label>ชนิดธนบัตร (ถ้ามี)<input maxLength={30} value={bulkValues.unit} onChange={(e) => setBulkValues((v) => ({ ...v, unit: e.target.value }))} className={inputClass} /></label>
+            <label>เรท ({settlementCurrency} ต่อ 1 หน่วย)<input type="number" min="0" step="any" value={bulkValues.rate} onChange={(e) => setBulkValues((v) => ({ ...v, rate: e.target.value }))} className={inputClass} /></label>
+            <label>จำนวนเงินต่างประเทศต่อบิล<input type="number" min="0.01" step="0.01" value={bulkValues.amount} onChange={(e) => setBulkValues((v) => ({ ...v, amount: e.target.value }))} className={inputClass} /></label>
+          </div>
+          <button type="button"
+            disabled={!options.currencies.includes(bulkValues.currency) || bulkValues.currency === settlementCurrency || !Number.isFinite(Number(bulkValues.rate)) || Number(bulkValues.rate) <= 0 || !Number.isFinite(Number(bulkValues.amount)) || Number(bulkValues.amount) <= 0}
+            onClick={() => change('rows', form.rows.map((row) => ({ ...row, ...bulkValues })))}
+            className="rounded bg-blue-700 text-white px-4 py-2 disabled:opacity-40">
+            ใช้ข้อมูลนี้กับทุกบิล ({form.rows.length} บิล)
+          </button>
+        </section>
+        <section className="border rounded p-4 bg-white space-y-3" aria-labelledby="random-times-heading">
+          <h2 id="random-times-heading" className="font-semibold">สุ่มเวลาสำหรับทดสอบ</h2>
+          <p className="text-sm text-gray-600">แทนที่เวลาทุกบิลที่แสดงอยู่ด้วยเวลาสุ่มช่วง 10:00:00–19:00:00 (เวลาประเทศไทย) เรียงจากน้อยไปมากตามลำดับบิล โดยเวลาไม่ซ้ำกัน</p>
+          <button type="button" onClick={randomizeTimes} className="border border-blue-600 text-blue-700 rounded px-4 py-2">สุ่มเวลาให้ทุกบิล ({form.rows.length} บิล)</button>
+        </section>
         {form.rows.map((row, index) => <div key={index} className="border rounded bg-white p-4">
           <div className="flex justify-between items-center mb-3"><h2 className="font-semibold">บิลที่ {index + 1}</h2><button type="button" className="text-red-700 disabled:opacity-40" disabled={form.rows.length === 1} onClick={() => change('rows', form.rows.filter((_, i) => i !== index))}>ลบบิลนี้</button></div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
