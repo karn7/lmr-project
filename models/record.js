@@ -8,6 +8,12 @@ const recordSchema = new Schema({
   batchCashMode: String,
   batchShiftId: Schema.Types.ObjectId,
   settlementCurrency: String,
+  sourceImportId: Schema.Types.ObjectId,
+  sourceReference: String,
+  sourceTotal: Number,
+  sourceTotalsOverride: Boolean,
+  sourceOverrideBy: String,
+  sourceOverrideAt: Date,
   docNumberHistory: [{ from: String, to: String, changedAt: Date, changedBy: String, reason: String, batchId: String }],
   customerId: String, // รหัสลูกค้าเชื่อมกับ customer collection (เช่น idNumber)
   customerName: String,
@@ -37,7 +43,8 @@ const recordSchema = new Schema({
       unit: String,
       rate: Number,
       amount: Number,
-      total: Number
+      total: Number,
+      documentTotal: Number,
     }
   ],
   customerSignature: {

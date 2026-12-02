@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
+import { billDateTimeParts, billDateTimeISO } from "../../../../../../../lib/record-datetime.mjs";
 
 export default function Page({ params }) {
   const { data: session, status } = useSession();
@@ -11,6 +12,7 @@ export default function Page({ params }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [showDeleteOptions, setShowDeleteOptions] = useState(false);
   const [isDeletingCustomerSignature, setIsDeletingCustomerSignature] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editableRecord, setEditableRecord] = useState(null);
@@ -127,7 +129,7 @@ export default function Page({ params }) {
     };
   }, [customerSearch, isEditing]);
 
-  async function updateCashOnDeleteOnly() {
+  async function updateCashOnDeleteOnly(logs) {
     if (record?.batchId) return; // Batch reversals are handled atomically by the delete API.
     if (cashUpdated.current) {
       console.log("⛔ updateCashOnDeleteOnly() ถูกบล็อก ไม่ให้ทำซ้ำ");
@@ -153,10 +155,10 @@ export default function Page({ params }) {
     };
 
     try {
-      if (Array.isArray(docLogData) && docLogData.length > 0) {
-        console.log("🧾 ใช้ docLogData เพื่อย้อนกลับการปรับยอด:", docLogData);
+      if (Array.isArray(logs) && logs.length > 0) {
+        console.log("🧾 ใช้ logs เพื่อย้อนกลับการปรับยอด:", logs);
 
-        for (const log of docLogData) {
+        for (const log of logs) {
           // กันเคส log ไม่สมบูรณ์
           if (!log?.currency || log?.amount == null || !log?.action) continue;
 
@@ -183,7 +185,7 @@ export default function Page({ params }) {
       }
 
       // 🔁 Fallback: ถ้าไม่มี log ให้ใช้สูตรเดิม (กันระบบพังในรายการเก่า)
-      console.warn("⚠️ ไม่พบ docLogData สำหรับรายการนี้ — ใช้การคำนวณแบบเดิมแทน");
+      console.warn("⚠️ ไม่พบ logs สำหรับรายการนี้ — ใช้การคำนวณแบบเดิมแทน");
 
       let updates = [];
 
@@ -332,6 +334,7 @@ export default function Page({ params }) {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
+    timeZone: "Asia/Bangkok",
   };
   const formattedDate = new Date(record.createdAt).toLocaleString("th-TH", options).replace(",", " เวลา");
   const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -348,14 +351,6 @@ export default function Page({ params }) {
     name: record.employee || "",
   });
 
-  // For editing: derive timeOnly string from createdAt
-  function getTimeOnly(dateStr) {
-    const d = new Date(dateStr);
-    const h = d.getHours().toString().padStart(2, "0");
-    const m = d.getMinutes().toString().padStart(2, "0");
-    return `${h}:${m}`;
-  }
-
   // PayType options for editing
   const payTypeOptions = [
     "Buying",
@@ -369,7 +364,7 @@ export default function Page({ params }) {
     "Wholesale"
   ];
 
-  const handleDelete = async () => {
+  const handleDelete = async (noLogCashMode = null) => {
     if (isDeleting) return;
     setIsDeleting(true);
     try {
@@ -388,6 +383,17 @@ export default function Page({ params }) {
         router.push('/admin/report/daily');
         return;
       }
+      const logsResponse = await fetch(`${base}/api/AdjustmentLog?docNumber=${encodeURIComponent(record.docNumber)}`, { cache: "no-store" });
+      if (!logsResponse.ok) throw new Error("ตรวจสอบ Log ไม่สำเร็จ กรุณาลองใหม่");
+      const logsData = await logsResponse.json();
+      if (!Array.isArray(logsData.logs)) throw new Error("ข้อมูล Log ไม่ถูกต้อง กรุณาลองใหม่");
+      const logs = logsData.logs;
+      setDocLogData(logs);
+      if (logs.length === 0 && noLogCashMode === null) {
+        setShowDeleteOptions(true);
+        return;
+      }
+      setShowDeleteOptions(false);
       const dateParam = record.date || new Date(record.createdAt).toISOString().slice(0, 10);
       console.log("🔍 ตรวจสอบกะด้วยค่า:", {
         shiftNo: record.shiftNo,
@@ -402,15 +408,18 @@ export default function Page({ params }) {
       const dataCheck = await resCheck.json();
       console.log("🕵️‍♂️ ข้อมูลที่ได้จาก /api/open-shift/check:", dataCheck);
 
+      const shouldAdjustCash = dataCheck.open && (logs.length > 0 || noLogCashMode === "record");
       let message = "";
-      if (dataCheck.open) {
+      if (shouldAdjustCash) {
         message = "กะยังไม่ถูกปิด จะมีการปรับยอดเงิน\n";
+      } else if (dataCheck.open) {
+        message = "ลบรายการโดยไม่ปรับยอดเงิน\n";
       } else {
         message = "กะถูกปิดแล้ว กำลังลบข้อมูลย้อนหลัง\n";
       }
       message += "คุณต้องการลบรายการนี้หรือไม่?\n\n";
 
-      if (dataCheck.open) {
+      if (shouldAdjustCash) {
         // Determine the effect on balances
         // ✅ แนวทางใหม่: แสดงสิ่งที่จะ “ย้อนกลับ” จาก Log การปรับยอด (ถ้ามี)
         const invertAction = (action) => {
@@ -419,9 +428,9 @@ export default function Page({ params }) {
           return action;
         };
 
-        if (Array.isArray(docLogData) && docLogData.length > 0) {
-          message += `- จะย้อนกลับการปรับยอดตาม Log (${docLogData.length} รายการ):\n`;
-          docLogData.forEach((log) => {
+        if (Array.isArray(logs) && logs.length > 0) {
+          message += `- จะย้อนกลับการปรับยอดตาม Log (${logs.length} รายการ):\n`;
+          logs.forEach((log) => {
             if (!log?.currency || log?.amount == null || !log?.action) return;
             const opposite = invertAction(log.action);
             message += `  * ${log.currency}: ${Number(log.amount).toLocaleString("th-TH", {
@@ -430,6 +439,7 @@ export default function Page({ params }) {
             })} (${opposite})\n`;
           });
         } else {
+          message += "- ปรับยอดเงินอิงตามยอดในรายการ\n";
           // 🔁 Fallback เดิม: ถ้าไม่มี log ให้แสดงตามการคำนวณจาก record
           if (record.payType === "Buying" || record.payType === "Selling") {
             const isPayCash = record.payMethod === "cash";
@@ -537,10 +547,10 @@ export default function Page({ params }) {
       }
 
       if (confirm(message)) {
-        if (dataCheck.open) {
-          await updateCashOnDeleteOnly();
+        if (shouldAdjustCash) {
+          await updateCashOnDeleteOnly(logs);
         } else {
-          console.log("📦 ข้าม updateCashOnDeleteOnly เพราะกะถูกปิดแล้ว");
+          console.log("📦 ข้าม updateCashOnDeleteOnly เพราะเลือกไม่ปรับยอดเงินหรือกะถูกปิดแล้ว");
         }
 
         const resDelete = await fetch(`${base}/api/record/delete`, {
@@ -603,8 +613,8 @@ export default function Page({ params }) {
     setEditableRecord({
       ...record,
       _id: record._id,
-      // For timeOnly, use createdAt
-      timeOnly: getTimeOnly(record.createdAt),
+      dateOnly: billDateTimeParts(record.createdAt).date,
+      timeOnly: billDateTimeParts(record.createdAt).time,
       customer: {
         ...(record.customer || {}),
         nationality: record.customer?.nationality || record.nationality || "",
@@ -657,6 +667,14 @@ export default function Page({ params }) {
   // Handler for save edit
   async function handleSaveEdit() {
     try {
+      const originalDateTime = billDateTimeParts(record.createdAt);
+      const createdAt = editableRecord.dateOnly === originalDateTime.date && editableRecord.timeOnly === originalDateTime.time
+        ? record.createdAt
+        : billDateTimeISO(editableRecord.dateOnly, editableRecord.timeOnly);
+      if (!createdAt) {
+        alert("กรุณาระบุวันที่และเวลาให้ถูกต้อง");
+        return;
+      }
       const customerNationality = String(editableRecord.customer?.nationality || "")
         .trim()
         .toUpperCase();
@@ -684,6 +702,8 @@ export default function Page({ params }) {
       });
       const updatedRecord = {
         ...editableRecord,
+        createdAt,
+        date: editableRecord.dateOnly,
         items: updatedItems,
         total: newTotal,
       };
@@ -697,6 +717,7 @@ export default function Page({ params }) {
         payMethod: updatedRecord.payMethod,
         receiveMethod: updatedRecord.receiveMethod,
         createdAt: updatedRecord.createdAt,
+        date: updatedRecord.date,
         customerName: updatedRecord.customerName,
         customerId: customerIdNumber,
         originalCustomerId: record.customerId || record.customer?.idNumber,
@@ -788,6 +809,26 @@ export default function Page({ params }) {
 
   return (
     <div className="p-6 border rounded-md max-w-4xl mx-auto">
+      {showDeleteOptions && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="delete-options-title" className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+            <h2 id="delete-options-title" className="text-lg font-semibold">เลือกวิธีลบรายการ</h2>
+            <p className="mt-2 text-sm text-gray-600">ไม่พบ Log ของรายการ {record.docNumber} กรุณาเลือกวิธีลบก่อนยืนยัน</p>
+            <p className="mt-2 text-sm text-gray-600">หากกะปิดแล้ว ระบบจะลบโดยไม่ปรับยอดเงิน</p>
+            <div className="mt-4 flex flex-col gap-3">
+              <button type="button" disabled={isDeleting} onClick={() => handleDelete("none")} className="rounded border border-red-600 px-4 py-2 text-red-600 disabled:opacity-50">
+                ลบรายการโดยไม่ปรับยอดเงิน
+              </button>
+              <button type="button" disabled={isDeleting} onClick={() => handleDelete("record")} className="rounded bg-red-600 px-4 py-2 text-white disabled:opacity-50">
+                ลบและปรับยอดเงินตามรายการ
+              </button>
+              <button type="button" autoFocus disabled={isDeleting} onClick={() => setShowDeleteOptions(false)} className="rounded border px-4 py-2 disabled:opacity-50">
+                ยกเลิก
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <button
         onClick={() => router.push("/admin/report/daily")}
         className="mb-4 text-blue-600 hover:underline"
@@ -890,35 +931,21 @@ export default function Page({ params }) {
           <strong>วันที่:</strong>{" "}
           {isEditing ? (
             <>
-              <span>
-                {new Date(editableRecord.createdAt).toLocaleDateString("th-TH", {
-                  day: "2-digit",
-                  month: "2-digit",
-                  year: "numeric",
-                })}
-              </span>
+              <input
+                type="date"
+                aria-label="วันที่ในบิล"
+                value={editableRecord.dateOnly}
+                onChange={e => setEditableRecord({ ...editableRecord, dateOnly: e.target.value })}
+                required
+                className="border rounded px-2 py-1"
+              />
               {" เวลา "}
               <input
                 type="time"
+                aria-label="เวลาในบิล"
                 value={editableRecord.timeOnly}
-                onChange={e => {
-                  const [h, m] = e.target.value.split(":");
-                  const oldDate = new Date(editableRecord.createdAt);
-                  const updatedDate = new Date(
-                    oldDate.getFullYear(),
-                    oldDate.getMonth(),
-                    oldDate.getDate(),
-                    Number(h),
-                    Number(m),
-                    0,
-                    0
-                  );
-                  setEditableRecord({
-                    ...editableRecord,
-                    createdAt: updatedDate.toISOString(),
-                    timeOnly: e.target.value,
-                  });
-                }}
+                onChange={e => setEditableRecord({ ...editableRecord, timeOnly: e.target.value })}
+                required
                 className="border rounded px-2 py-1"
                 style={{ minWidth: 90 }}
               />
@@ -1270,6 +1297,11 @@ export default function Page({ params }) {
       </table>
 
       <p className="mt-4"><strong>หมายเหตุ:</strong> {record.note}</p>
+      {record.sourceImportId && <div className="mt-3 rounded border bg-blue-50 p-3">
+        <p>เอกสารต้นฉบับไทยพาณิชย์ · REF. NO. {record.sourceReference} · ยอดเอกสาร {Number(record.sourceTotal).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท</p>
+        {record.sourceTotalsOverride && <p className="mt-2 text-orange-900">ยืนยันบันทึกแม้ยอดไม่ตรงเอกสาร โดย {record.sourceOverrideBy || record.recordedBy} {record.sourceOverrideAt ? `เมื่อ ${new Date(record.sourceOverrideAt).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' })}` : ''} · ยอดบันทึก {Number(record.total).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท · ส่วนต่าง {Math.abs(Number(record.total) - Number(record.sourceTotal)).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท</p>}
+        <p className="text-sm text-gray-600">นำเข้าจากรูป โดยระบบไม่เก็บรูปต้นฉบับ</p>
+      </div>}
 
       {!isEditing && (
         <div className="mt-6 rounded-md border bg-gray-50 p-4">

@@ -5,6 +5,7 @@ import { useSession } from 'next-auth/react';
 import Link from 'next/link';
 import AdminLayout from '../../components/AdminLayout';
 import { calculateTotalCents, batchNumberingSeries } from '../../../../../lib/batch-records.mjs';
+import { distributeBatchAmounts } from '../../../../../lib/batch-amounts.mjs';
 
 const base = process.env.NEXT_PUBLIC_BASE_PATH || '';
 const money = (n) => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -19,6 +20,8 @@ export default function BatchRecordsPage() {
   const [options, setOptions] = useState({ users: [], currencies: [], shifts: [] });
   const [addCount, setAddCount] = useState(1);
   const [bulkValues, setBulkValues] = useState({ currency: '', unit: '', rate: '', amount: '' });
+  const [totalAmount, setTotalAmount] = useState('');
+  const [distributionError, setDistributionError] = useState('');
   const [preview, setPreview] = useState(null);
   const [batchId, setBatchId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,6 +32,7 @@ export default function BatchRecordsPage() {
   const [historyError, setHistoryError] = useState('');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [lookup, setLookup] = useState(null);
+  const [randomizingCustomers, setRandomizingCustomers] = useState(false);
 
   useEffect(() => {
     if (session?.user?.role !== 'admin') return;
@@ -52,6 +56,15 @@ export default function BatchRecordsPage() {
     setMessage('');
     setIssues([]);
   }
+  function distributeAmounts() {
+    try {
+      const amounts = distributeBatchAmounts(Number(totalAmount), form.rows.length);
+      change('rows', form.rows.map((row, index) => ({ ...row, amount: String(amounts[index]) })));
+      setDistributionError('');
+    } catch (error) {
+      setDistributionError(error.message);
+    }
+  }
   function randomizeTimes() {
     const start = 10 * 60 * 60;
     const end = 19 * 60 * 60;
@@ -65,9 +78,25 @@ export default function BatchRecordsPage() {
     );
     change('rows', form.rows.map((row, index) => ({ ...row, time: times[index] })));
   }
+  async function randomizeCustomers() {
+    setRandomizingCustomers(true);
+    setMessage('');
+    try {
+      const res = await fetch(`${base}/api/record/batch?randomCustomers=${form.rows.length}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'สุ่มลูกค้าไม่สำเร็จ');
+      change('rows', form.rows.map((row, index) => ({ ...row,
+        customerName: data.customers[index].fullName,
+        idType: data.customers[index].idType,
+        idNumber: data.customers[index].idNumber,
+        nationality: data.customers[index].nationality,
+      })));
+    } catch (error) { setMessage(error.message || 'เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง'); }
+    finally { setRandomizingCustomers(false); }
+  }
   async function findCustomer(index) {
     const row = form.rows[index];
-    if (!row.idNumber.trim()) { setMessage(`บิลที่ ${index + 1}: กรอกเลขบัตร/พาสปอร์ตก่อนค้นหา`); return; }
+    if (!row.idNumber.trim()) { setMessage(`บิลที่ ${index + 1}: กรอกเลขเอกสาร / รหัสบริษัทหรือธนาคารก่อนค้นหา`); return; }
     setLookup(index);
     try {
       const qs = new URLSearchParams({ idType: row.idType, idNumber: row.idNumber });
@@ -106,7 +135,7 @@ export default function BatchRecordsPage() {
   const settlementCurrency = options.users.find((u) => u._id === form.employeeId)?.country === 'Laos' ? 'LAK' : 'THB';
   const employee = options.users.find((u) => u._id === form.employeeId);
   const numbering = batchNumberingSeries(form.payType, employee || {}, form.date);
-  const disabled = busy || !!saved || lookup !== null;
+  const disabled = busy || !!saved || lookup !== null || randomizingCustomers;
   if (status === 'loading') return <p className="p-6">กำลังโหลด...</p>;
   if (session?.user?.role !== 'admin') return <p className="p-6">เฉพาะผู้ดูแลระบบ <Link href="/login" className="text-blue-700 underline">เข้าสู่ระบบ</Link></p>;
 
@@ -163,17 +192,32 @@ export default function BatchRecordsPage() {
             ใช้ข้อมูลนี้กับทุกบิล ({form.rows.length} บิล)
           </button>
         </section>
+        <section className="border border-blue-200 rounded p-4 bg-blue-50 space-y-3" aria-labelledby="distribute-amounts-heading">
+          <h2 id="distribute-amounts-heading" className="font-semibold">กระจายยอดเงินต่างประเทศรวม</h2>
+          <p className="text-sm text-gray-600">แทนที่จำนวนเงินใน {form.rows.length} บิลที่เพิ่มไว้แล้ว โดยสุ่มบิลละ 15,000–23,000 เป็นจำนวนเต็มพัน เช่น 17,000 หรือ 22,000 และรวมกันตรงกับยอดที่กรอก ใช้สำหรับบิลสกุลเงินเดียวกัน</p>
+          <div className="flex flex-wrap items-end gap-3">
+            <label>ยอดเงินต่างประเทศรวม<input type="number" min={form.rows.length * 15000} max={form.rows.length * 23000} step="1000" value={totalAmount} onChange={(e) => { setTotalAmount(e.target.value); setDistributionError(''); }} className={inputClass} placeholder="เช่น 190000" /></label>
+            <button type="button" onClick={distributeAmounts} className="rounded bg-blue-700 text-white px-4 py-2">กระจายยอดให้ {form.rows.length} บิล</button>
+          </div>
+          <p className="text-sm text-gray-600">ยอดรวมที่กระจายได้: {money(form.rows.length * 15000)}–{money(form.rows.length * 23000)} (เพิ่มหรือลบบิลเพื่อเปลี่ยนช่วงยอดรวม)</p>
+          {distributionError && <p role="alert" className="text-sm text-red-700">{distributionError}</p>}
+        </section>
         <section className="border rounded p-4 bg-white space-y-3" aria-labelledby="random-times-heading">
           <h2 id="random-times-heading" className="font-semibold">สุ่มเวลาสำหรับทดสอบ</h2>
           <p className="text-sm text-gray-600">แทนที่เวลาทุกบิลที่แสดงอยู่ด้วยเวลาสุ่มช่วง 10:00:00–19:00:00 (เวลาประเทศไทย) เรียงจากน้อยไปมากตามลำดับบิล โดยเวลาไม่ซ้ำกัน</p>
           <button type="button" onClick={randomizeTimes} className="border border-blue-600 text-blue-700 rounded px-4 py-2">สุ่มเวลาให้ทุกบิล ({form.rows.length} บิล)</button>
         </section>
+        <section className="border rounded p-4 bg-white space-y-3" aria-labelledby="random-customers-heading">
+          <h2 id="random-customers-heading" className="font-semibold">สุ่มลูกค้าพาสปอร์ต สัญชาติ LA</h2>
+          <p className="text-sm text-gray-600">สุ่มจากลูกค้าที่มีอยู่ในระบบและยังใช้งานอยู่ ใส่ชื่อ พาสปอร์ต และสัญชาติ LA แทนข้อมูลลูกค้าในทุกบิล โดยเลขพาสปอร์ตไม่ซ้ำกันในชุดนี้ หากลูกค้าไม่พอจะยังไม่เปลี่ยนข้อมูล</p>
+          <button type="button" onClick={randomizeCustomers} className="border border-blue-600 text-blue-700 rounded px-4 py-2">{randomizingCustomers ? 'กำลังสุ่มลูกค้า...' : `สุ่มลูกค้า LA ให้ทุกบิล (${form.rows.length} บิล)`}</button>
+        </section>
         {form.rows.map((row, index) => <div key={index} className="border rounded bg-white p-4">
           <div className="flex justify-between items-center mb-3"><h2 className="font-semibold">บิลที่ {index + 1}</h2><button type="button" className="text-red-700 disabled:opacity-40" disabled={form.rows.length === 1} onClick={() => change('rows', form.rows.filter((_, i) => i !== index))}>ลบบิลนี้</button></div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
             <label>เวลาทำรายการ<input type="time" step="1" value={row.time} onChange={(e) => rowChange(index, { time: e.target.value })} className={inputClass} /></label>
-            <label>ประเภทเอกสาร<select value={row.idType} onChange={(e) => rowChange(index, { idType: e.target.value })} className={inputClass}><option value="thai_id">บัตรประชาชน</option><option value="passport">พาสปอร์ต</option></select></label>
-            <label>เลขบัตร / พาสปอร์ต<input maxLength={64} value={row.idNumber} onChange={(e) => rowChange(index, { idNumber: e.target.value })} className={inputClass} /></label>
+            <label>ประเภทเอกสาร<select value={row.idType} onChange={(e) => rowChange(index, { idType: e.target.value })} className={inputClass}><option value="thai_id">บัตรประชาชน / บริษัท / ธนาคาร</option><option value="passport">พาสปอร์ต</option></select></label>
+            <label>เลขเอกสาร / รหัสบริษัทหรือธนาคาร<input placeholder="เช่น 0014 (4–64 ตัวอักษร)" maxLength={64} value={row.idNumber} onChange={(e) => rowChange(index, { idNumber: e.target.value })} className={inputClass} /></label>
             <div className="flex items-end"><button type="button" onClick={() => findCustomer(index)} className="border border-blue-600 text-blue-700 rounded p-2">{lookup === index ? 'กำลังค้นหา...' : 'ค้นหาลูกค้าเดิม'}</button></div>
             <label className="sm:col-span-2">ชื่อผู้แลก<input maxLength={200} value={row.customerName} onChange={(e) => rowChange(index, { customerName: e.target.value })} className={inputClass} /></label>
             <label>สัญชาติ (เช่น TH, US)<input maxLength={2} value={row.nationality} onChange={(e) => rowChange(index, { nationality: e.target.value.toUpperCase() })} className={inputClass} /></label>

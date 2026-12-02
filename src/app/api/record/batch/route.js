@@ -14,6 +14,8 @@ import Customer from '../../../../../models/Customer';
 import Post from '../../../../../models/post';
 import AdjustmentLog from '../../../../../models/adjustmentLog';
 import Notification from '../../../../../models/notifications';
+import ScbImport from '../../../../../models/scbImport';
+import { scbDocumentKey } from '../../../../../lib/scb-imports.mjs';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,6 +36,18 @@ export async function GET(req) {
     await authorize(req);
     await connectMongoDB();
     const params = new URL(req.url).searchParams;
+    if (params.has('randomCustomers')) {
+      const count = Number(params.get('randomCustomers'));
+      if (!Number.isInteger(count) || count < 1 || count > 100) problem('จำนวนลูกค้าที่สุ่มต้องอยู่ระหว่าง 1–100 คน');
+      const customers = await Customer.aggregate([
+        { $match: { idType: 'passport', nationality: 'LA', isActive: { $ne: false }, fullName: { $regex: /\S/ }, idNumber: { $regex: /^[^\s-]{4,64}$/ } } },
+        { $group: { _id: { $toUpper: '$idNumber' }, fullName: { $first: '$fullName' } } },
+        { $sample: { size: count } },
+        { $project: { _id: 0, idNumber: '$_id', fullName: 1, idType: { $literal: 'passport' }, nationality: { $literal: 'LA' } } },
+      ]);
+      if (customers.length < count) problem(`พบลูกค้าพาสปอร์ตสัญชาติ LA ที่ใช้ได้เพียง ${customers.length} คน ไม่เพียงพอสำหรับ ${count} บิล กรุณาลดจำนวนบิล`, 409);
+      return NextResponse.json({ customers });
+    }
     if (params.get('history') === '1') {
       const batches = await RecordBatch.find({}).sort({ recordedAt: -1 }).limit(30).lean();
       return NextResponse.json({ batches });
@@ -61,9 +75,22 @@ async function prepare(input, session = null) {
   if (!shift) problem('ไม่พบกะของพนักงานในวันที่เลือก');
   const currencies = await Post.distinct('title').session(session);
   const settlementCurrency = employee.country === 'Laos' ? 'LAK' : 'THB';
+  const sourceIds = new Set();
+  const sourceKeys = new Set();
   for (const row of input.rows) {
-    if (row.currency === settlementCurrency) problem('สกุลเงินที่แลกต้องต่างจากสกุลเงินรับชำระ');
-    if (!currencies.includes(row.currency)) problem(`ไม่พบสกุลเงิน ${row.currency} ในระบบ`);
+    for (const item of row.items || [row]) {
+      if (item.currency === settlementCurrency) problem('สกุลเงินที่แลกต้องต่างจากสกุลเงินรับชำระ');
+      if (!currencies.includes(item.currency)) problem(`ไม่พบสกุลเงิน ${item.currency} ในระบบ`);
+    }
+    if (row.sourceImportId) {
+      if (settlementCurrency !== 'THB') problem('เอกสาร SCB ใช้ยอดบาท กรุณาเลือกพนักงานของสาขาที่รับชำระเป็น THB');
+      const key = scbDocumentKey(input.date, row.sourceReference);
+      if (sourceIds.has(row.sourceImportId) || sourceKeys.has(key)) problem('พบเอกสาร SCB ซ้ำในชุดเดียวกัน', 409);
+      sourceIds.add(row.sourceImportId); sourceKeys.add(key);
+      const source = await ScbImport.findById(row.sourceImportId).session(session).lean();
+      if (!source) problem('ไม่พบรูปต้นฉบับ กรุณาอัปโหลดใหม่');
+      if (source.recordId || await ScbImport.findOne({ documentKey: key }).session(session).lean()) problem('เอกสาร SCB นี้สร้างบิลแล้ว กรุณาตรวจประวัติการนำเข้า', 409);
+    }
     if (new Date(row.createdAt) < new Date(shift.createdAt) || (shift.closedAt && new Date(row.createdAt) > new Date(shift.closedAt))) problem('เวลาทำรายการต้องอยู่ภายในช่วงเปิด–ปิดของกะที่เลือก');
   }
   const { dateCode, counterPrefix, stem } = series;
@@ -135,21 +162,37 @@ export async function POST(req) {
           employee: employee.name, employeeCode: employee.employeeCode, branch: employee.branch, shiftNo: String(shift.shiftNo),
           customerName: row.customerName, customerId: row.idNumber, payType: input.payType,
           payMethod: row.payMethod, receiveMethod: row.receiveMethod, total: row.total, note: input.reason,
-          items: [{ currency: row.currency, unit: row.unit, amount: row.amount, rate: row.rate, total: row.total }] };
+          sourceImportId: row.sourceImportId, sourceReference: row.sourceReference, sourceTotal: row.sourceTotal,
+          ...(row.sourceTotalsOverride ? { sourceTotalsOverride: true, sourceOverrideBy: actor, sourceOverrideAt: recordedAt } : {}),
+          items: row.items || [{ currency: row.currency, unit: row.unit, amount: row.amount, rate: row.rate, total: row.total }] };
       });
       const inserted = await Record.insertMany(documents, { session });
+      for (const record of inserted) {
+        if (!record.sourceImportId) continue;
+        const result = await ScbImport.updateOne({ _id: record.sourceImportId, recordId: { $exists: false } }, { $set: {
+          documentKey: scbDocumentKey(input.date, record.sourceReference), recordId: record._id, savedAt: recordedAt,
+          reviewedData: { date: input.date, time: input.rows.find((row) => row.sourceImportId === String(record.sourceImportId))?.time,
+            reference: record.sourceReference, total: record.sourceTotal, payMethod: record.payMethod, receiveMethod: record.receiveMethod,
+            employeeId: input.employeeId, shiftId: input.shiftId, cashMode: input.cashMode, reason: input.reason,
+            sourceTotalsOverride: record.sourceTotalsOverride, sourceOverrideBy: record.sourceOverrideBy, sourceOverrideAt: record.sourceOverrideAt,
+            items: record.items.map((item) => item.toObject()) },
+        } }, { session });
+        if (result.modifiedCount !== 1) problem('รูปต้นฉบับถูกใช้งานแล้ว กรุณาโหลดข้อมูลใหม่', 409);
+      }
       if (input.cashMode === 'adjust-shift') {
         const balance = { ...shift.cashBalance };
         const logs = [];
         for (const record of inserted) {
-          const row = { ...record.items[0].toObject(), total: record.total, payMethod: record.payMethod, receiveMethod: record.receiveMethod };
-          for (const change of cashChanges(row, input.payType, settlementCurrency)) {
-            const before = Number(balance[change.currency] || 0);
-            if (!Number.isFinite(before)) problem('ยอดเงินในกะไม่ถูกต้อง');
-            const after = Math.round((before + change.delta) * 100) / 100;
-            balance[change.currency] = after;
-            logs.push({ docNumber: record.docNumber, shiftNo: String(shift.shiftNo), employee: employee.name, createdAt: recordedAt,
-              action: change.delta > 0 ? 'increase' : 'decrease', currency: change.currency, amount: Math.abs(change.delta), beforeAmount: before, afterAmount: after });
+          for (const item of record.items) {
+            const row = { ...item.toObject(), payMethod: record.payMethod, receiveMethod: record.receiveMethod };
+            for (const change of cashChanges(row, input.payType, settlementCurrency)) {
+              const before = Number(balance[change.currency] || 0);
+              if (!Number.isFinite(before)) problem('ยอดเงินในกะไม่ถูกต้อง');
+              const after = Math.round((before + change.delta) * 100) / 100;
+              balance[change.currency] = after;
+              logs.push({ docNumber: record.docNumber, shiftNo: String(shift.shiftNo), employee: employee.name, createdAt: recordedAt,
+                action: change.delta > 0 ? 'increase' : 'decrease', currency: change.currency, amount: Math.abs(change.delta), beforeAmount: before, afterAmount: after });
+            }
           }
         }
         await Shift.updateOne({ _id: shift._id }, { $set: { cashBalance: balance, updatedAt: recordedAt }, $push: { editLogs: { action: 'batch-records', batchId: body.batchId, at: recordedAt, by: actor, reason: input.reason, before: shift.cashBalance, after: balance } } }, { session });

@@ -5,6 +5,7 @@ function SideNav({ collapsed }) {
   const [showReportSubMenu, setShowReportSubMenu] = useState(false);
   const [showStockSubMenu, setShowStockSubMenu] = useState(false);
   const [showAuditSubMenu, setShowAuditSubMenu] = useState(false);
+  const [showOtherSubMenu, setShowOtherSubMenu] = useState(false);
 
   return (
     <nav className='shadow-lg p-10 rounded-lg'>
@@ -242,6 +243,14 @@ function SideNav({ collapsed }) {
               </li>
             </ul>
           )}
+        </li>
+        <li>
+          <button className="flex items-center gap-3 w-full text-left my-3 p-3 rounded-lg hover:bg-gray-100" onClick={() => setShowOtherSubMenu(!showOtherSubMenu)}>
+            <span>🧰</span>{!collapsed && <><span>อื่น ๆ</span><span className="ml-auto">{showOtherSubMenu ? '▲' : '▼'}</span></>}
+          </button>
+          {showOtherSubMenu && <ul className="ml-8 text-sm text-gray-700"><li>
+            <Link href={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/admin/other/scb-imports`} title="นำเข้าบิลไทยพาณิชย์" className="flex items-center gap-3 my-2 p-2 rounded-lg hover:bg-gray-100"><span>🏦</span>{!collapsed && <span>นำเข้าบิลไทยพาณิชย์</span>}</Link>
+          </li></ul>}
         </li>
       </ul>
     </nav>

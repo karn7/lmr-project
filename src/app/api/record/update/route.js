@@ -3,6 +3,7 @@ import { connectMongoDB } from "../../../../../lib/mongodb";
 import Record from "../../../../../models/record";
 import Customer from "../../../../../models/Customer";
 import { getToken } from "next-auth/jwt";
+import { billDateTimeParts, billDateTimeISO } from "../../../../../lib/record-datetime.mjs";
 
 export async function POST(req) {
   try {
@@ -19,6 +20,7 @@ export async function POST(req) {
       docNumber,
       expectedDocNumber,
       createdAt,
+      date,
       payType,
       items,
       total,
@@ -30,6 +32,15 @@ export async function POST(req) {
       nationality,
       selectedCustomerId,
     } = await req.json();
+
+    const updatedCreatedAt = typeof createdAt === "string" ? new Date(createdAt) : new Date(NaN);
+    if (!Number.isFinite(updatedCreatedAt.getTime())) {
+      return NextResponse.json({ success: false, message: "วันที่และเวลาไม่ถูกต้อง" }, { status: 400 });
+    }
+    const updatedDate = billDateTimeParts(updatedCreatedAt).date;
+    if (date !== undefined && (!billDateTimeISO(date, "00:00") || date !== updatedDate)) {
+      return NextResponse.json({ success: false, message: "วันที่ในบิลไม่ตรงกับวันและเวลา" }, { status: 400 });
+    }
 
     await connectMongoDB();
 
@@ -81,7 +92,6 @@ export async function POST(req) {
     const finalCustomerId = isChangingLinkedCustomer ? customer.idNumber : normalizedCustomerId;
     const finalCustomerName = isChangingLinkedCustomer ? customer.fullName : customerName;
 
-    const updatedCreatedAt = new Date(createdAt); // client ส่งค่า ISO ที่รวมวันและเวลาใหม่มาแล้ว
 
     const updated = await Record.findOneAndUpdate(
       { _id, docNumber: storedRecord.docNumber },
@@ -89,6 +99,7 @@ export async function POST(req) {
         $set: {
           "docNumber": docNumber,
           "createdAt": updatedCreatedAt,
+          "date": updatedDate,
           "payType": payType,
           "payMethod": payMethod,
           "receiveMethod": receiveMethod,

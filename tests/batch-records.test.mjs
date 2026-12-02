@@ -27,7 +27,7 @@ test('rejects future, invalid calendar date and time', () => {
   for (const patch of [{ date: '2026-02-30' }, { date: '2027-01-12' }, { rows: [{ ...row, time: '25:00' }] }]) assert.throws(() => validateBatch({ ...form, ...patch }, now));
 });
 test('rejects invalid money, unsafe currency fields and incomplete identity', () => {
-  for (const patch of [{ amount: 0 }, { amount: -1 }, { amount: 'NaN' }, { amount: '1.001' }, { rate: Infinity }, { rate: 0 }, { currency: '$USD' }, { currency: '__proto__' }, { customerName: '' }, { idNumber: '' }, { idType: 'thai_id', idNumber: '1234' }, { nationality: 'USA' }, { payMethod: 'other' }]) assert.throws(() => validateBatch({ ...form, rows: [{ ...row, ...patch }] }, now));
+  for (const patch of [{ amount: 0 }, { amount: -1 }, { amount: 'NaN' }, { amount: '1.001' }, { rate: Infinity }, { rate: 0 }, { currency: '$USD' }, { currency: '__proto__' }, { customerName: '' }, { idNumber: '' }, { idType: 'thai_id', idNumber: '123' }, { idNumber: '1'.repeat(65) }, { idType: 'unknown' }, { nationality: 'USA' }, { payMethod: 'other' }]) assert.throws(() => validateBatch({ ...form, rows: [{ ...row, ...patch }] }, now));
 });
 test('requires an explicit cash choice and bounds the batch', () => {
   for (const patch of [{ cashMode: '' }, { reason: '' }, { rows: [] }, { rows: Array(101).fill(row) }, { payType: 'Lottery' }]) assert.throws(() => validateBatch({ ...form, ...patch }, now));
