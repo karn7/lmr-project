@@ -6,6 +6,7 @@ const postSchema = new Schema(
         content: String,
         buy: Number,
         sell: Number,
+        thaiRates: { type: Schema.Types.Mixed, select: false },
         buylaos: Number,
         selllaos: Number
     },

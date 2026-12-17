@@ -1,5 +1,6 @@
 "use client"
 
+import BranchField from "../../../../components/BranchField";
 import React, { useState, useEffect } from 'react'
 import AdminNav from '../../../components/AdminNav'
 import Footer from '../../../components/Footer'
@@ -44,6 +45,8 @@ function AdminEditUserPage({ params }) {
 
             const data = await res.json();
             setUserOldData(data.user);
+            setNewBranch(data.user.branch || "");
+            setNewCountry(data.user.country || "");
 
         } catch(error) {
             console.log(error)
@@ -67,16 +70,17 @@ function AdminEditUserPage({ params }) {
                 body: JSON.stringify({
                     newName: newName || userOldData?.name,
                     newEmail: newEmail || userOldData?.email,
-                    newPassword: newPassword || userOldData?.password,
+                    newPassword,
                     newRole: newRole || userOldData?.role,
-                    newBranch: newBranch || userOldData?.branch,
-                    newCountry: newCountry || userOldData?.country,
+                    newBranch,
+                    newCountry,
                     newEmployeeCode: newEmployeeCode || userOldData?.employeeCode
                 })
             })
 
             if (!res.ok) {
-                throw new Error("Failed to update user");
+                alert((await res.json()).error || "แก้ไขพนักงานไม่สำเร็จ");
+                return;
             }
 
             router.refresh();
@@ -104,23 +108,22 @@ function AdminEditUserPage({ params }) {
                           value={newRole || userOldData?.role}
                           onChange={(e) => setNewRole(e.target.value)}
                         >
-                          <option value="user">staff</option>
+                          {userOldData?.role === "user" && <option value="user">Staff (เดิม)</option>}
+                          <option value="staff">Staff</option>
+                          <option value="manager">Manager</option>
                           <option value="admin">admin</option>
                         </select>
-                        <input
-                          type="text"
-                          className='w-[300px] block bg-gray-200 border py-2 px-3 rounded text-lg my-2'
-                          placeholder={userOldData?.branch || "Branch"}
-                          onChange={(e) => setNewBranch(e.target.value)}
-                          value={newBranch}
-                        />
-                        <input
-                          type="text"
-                          className='w-[300px] block bg-gray-200 border py-2 px-3 rounded text-lg my-2'
-                          placeholder={userOldData?.country || "Country"}
-                          onChange={(e) => setNewCountry(e.target.value)}
-                          value={newCountry}
-                        />
+                        <select required aria-label="ประเทศ" value={newCountry}
+                          className="w-[300px] block bg-gray-200 border py-2 px-3 rounded text-lg my-2"
+                          onChange={e => { setNewCountry(e.target.value); setNewBranch(""); }}>
+                          <option value="">เลือกประเทศ</option>
+                          <option value="Thai">Thai</option>
+                          <option value="Laos">Laos</option>
+                        </select>
+                        <div className="w-[300px]">
+                          <BranchField country={newCountry} value={newBranch} onChange={setNewBranch}
+                            previous={userOldData.country === newCountry ? userOldData.branch : ""} />
+                        </div>
                         <input
                           type="text"
                           className='w-[300px] block bg-gray-200 border py-2 px-3 rounded text-lg my-2'

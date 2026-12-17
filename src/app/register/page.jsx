@@ -1,5 +1,6 @@
 "use client"
 
+import BranchField from "../components/BranchField";
 import React, { useState, useEffect } from 'react'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
@@ -14,7 +15,7 @@ function RegisterPage() {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
-    const [role, setRole] = useState("");
+    const [role, setRole] = useState("staff");
     const [branch, setBranch] = useState("");
     const [country, setCountry] = useState("");
     const [employeeCode, setEmployeeCode] = useState("");
@@ -77,8 +78,9 @@ function RegisterPage() {
                 setError("");
                 setSuccess("User registered successfully.");
                 form.reset();
+                setBranch(""); setCountry(""); setRole("staff");
             } else {
-                console.log("User registration failed.");
+                setError((await res.json()).error || "เพิ่มพนักงานไม่สำเร็จ");
             }
 
         } catch (error) {
@@ -119,12 +121,12 @@ function RegisterPage() {
                             <input type="password" onChange={(e) => setPassword(e.target.value)} className='w-full bg-gray-200 border py-2 px-3 rounded text-lg my-2' placeholder='Password' />
                             <input type="password" onChange={(e) => setConfirmPassword(e.target.value)} className='w-full bg-gray-200 border py-2 px-3 rounded text-lg my-2' placeholder='Confirm Password' />
                             <select onChange={(e) => setRole(e.target.value)} className='w-full bg-gray-200 border py-2 px-3 rounded text-lg my-2'> <option value="staff">Staff</option> <option value="manager">Manager</option>  <option value="admin">Admin</option> </select>
-                            <select onChange={(e) => setCountry(e.target.value)} className='w-full bg-gray-200 border py-2 px-3 rounded text-lg my-2'>
+                            <select onChange={(e) => { setCountry(e.target.value); setBranch(""); }} className='w-full bg-gray-200 border py-2 px-3 rounded text-lg my-2'>
                                 <option value="">Select Country</option>
                                 <option value="Thai">Thai</option>
                                 <option value="Laos">Laos</option>
                             </select>
-                            <input type="text" onChange={(e) => setBranch(e.target.value)} className='w-full bg-gray-200 border py-2 px-3 rounded text-lg my-2' placeholder='สาขา' />
+                            <BranchField country={country} value={branch} onChange={setBranch} />
                             <button className='bg-green-500 text-white border py-2 px-3 rounded text-lg my-2' type='submit'>Sign Up</button>
                         </form>
                     </div>

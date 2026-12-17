@@ -1,5 +1,6 @@
 "use client";
 
+import { thaiManager, comparisonPage } from "../../lib/comparisonAccess.mjs";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -16,6 +17,11 @@ export default function Home() {
     }
 
     if (status !== "authenticated") return;
+
+    if (thaiManager(session?.user)) {
+      router.replace((process.env.NEXT_PUBLIC_BASE_PATH || "") + comparisonPage);
+      return;
+    }
 
     // Admin can proceed as usual
     if (session?.user?.role === "admin") {
@@ -41,6 +47,7 @@ export default function Home() {
     };
   }, [status, session, router]);
 
+  if (thaiManager(session?.user)) return null;
   if (status === "authenticated" && session?.user) {
     return (
       <div style={{ padding: "2rem", fontFamily: "sans-serif" }}>

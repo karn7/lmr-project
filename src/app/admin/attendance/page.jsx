@@ -17,6 +17,12 @@ async function readResponse(response) {
   return data;
 }
 
+const dayOff = {
+  pending: { text: 'ขอวันหยุด · รออนุมัติ', color: 'bg-violet-100 text-violet-900' },
+  approved: { text: 'อนุมัติวันหยุดแล้ว', color: 'bg-teal-100 text-teal-900' },
+  rejected: { text: 'ไม่อนุมัติวันหยุด', color: 'bg-rose-100 text-rose-900' },
+};
+
 function AttendanceEntry({ record }) {
   const late = isLateCheckIn(record.checkInAt);
   const early = isEarlyCheckOut(record);
@@ -40,6 +46,10 @@ export default function AttendancePage() {
   const [month, setMonth] = useState(() => bangkokToday().slice(0, 7));
   const [employee, setEmployee] = useState('');
   const [employees, setEmployees] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [reviewError, setReviewError] = useState('');
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -63,13 +73,37 @@ export default function AttendancePage() {
   useEffect(() => {
     if (!isAdmin || !monthRange(month)) return;
     const controller = new AbortController();
-    setLoading(true); setError(''); setRecords([]); setLoadedSelection(''); setImageError('');
+    setLoading(true); setError(''); setRecords([]); setRequests([]); setLoadedSelection(''); setImageError('');
     const params = new URLSearchParams({ month, employee });
     fetch(`${endpoint}?${params}`, { cache: 'no-store', signal: controller.signal }).then(readResponse)
-      .then((data) => { setRecords(data.records); setLoadedSelection(JSON.stringify([month, employee, revision])); setLoading(false); })
+      .then((data) => { if (controller.signal.aborted) return; setRequests(data.requests || []); setRecords(data.records); setLoadedSelection(JSON.stringify([month, employee, revision])); setLoading(false); })
       .catch((err) => { if (err.name !== 'AbortError') { setError(err.message); setLoading(false); } });
     return () => controller.abort();
   }, [isAdmin, month, employee, revision]);
+
+  const pending = requests.filter(row => row.status === 'pending');
+  const monthly = requests.filter(row => row.date.startsWith(month + '-'));
+  async function decide(row, status) {
+    const action = status === 'approved' ? 'อนุมัติ' : 'ไม่อนุมัติ';
+    const detail = employeeLabel(row) + ' · ' + (row.branch || 'ไม่ระบุสาขา') + ' · ' + dateLabel(row.date);
+    if (busy || !window.confirm('ยืนยัน' + action + 'วันหยุดของ ' + detail + ' หรือไม่?')) return;
+    setBusy(true);
+    setNotice('');
+    setReviewError('');
+    try {
+      const response = await fetch(endpoint, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: row._id, status }),
+      });
+      const saved = await readResponse(response);
+      setRequests(list => list.map(item => item._id === saved.id ? { ...item, status: saved.status } : item));
+      setNotice(action + 'วันหยุดแล้ว · ' + detail);
+    } catch (err) {
+      setReviewError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const days = useMemo(() => calendarDays(month), [month]);
   const grouped = useMemo(() => {
@@ -89,7 +123,7 @@ export default function AttendancePage() {
     if (!canSaveImage || savingImage) return;
     setSavingImage(true); setImageError('');
     try {
-      const blob = await attendanceImage({ month, monthTitle, employeeTitle, records });
+      const blob = await attendanceImage({ month, monthTitle, employeeTitle, records, requests: monthly });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -131,6 +165,25 @@ export default function AttendancePage() {
         <button onClick={() => setRevision((value) => value + 1)} disabled={loading} className="rounded-lg bg-blue-600 px-3 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50">โหลดใหม่</button>
         <button onClick={saveImage} disabled={!canSaveImage || savingImage} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white hover:bg-emerald-700 disabled:opacity-50">{savingImage ? 'กำลังสร้างรูปภาพ...' : 'บันทึกรูปทั้งเดือน (PNG)'}</button>
       </div>
+      <section className="rounded-xl border border-violet-200 bg-white p-4">
+        <h2 className="text-lg font-semibold text-violet-900">คำขอวันหยุดรออนุมัติ · ทุกเดือน {loading ? '' : pending.length + ' รายการ'}</h2>
+        {employee && <p className="text-sm text-gray-600">เฉพาะ {employeeTitle}</p>}
+        {notice && <p role="status" className="mt-2 text-teal-800">{notice}</p>}
+        {reviewError && <p role="alert" className="mt-2 text-red-700">{reviewError}</p>}
+        {!loading && !error && !pending.length && <p className="mt-2 text-sm text-gray-600">ไม่มีคำขอค้างพิจารณา</p>}
+        {!loading && !error && pending.map(row => (
+          <div key={row._id} className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+            <div>
+              <p className="font-semibold">{employeeLabel(row)} · {row.branch}</p>
+              <p className="text-sm">ขอหยุดวันที่ {dateLabel(row.date)}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button disabled={busy} onClick={() => decide(row, 'approved')} className="rounded-lg bg-teal-700 px-4 py-3 text-white disabled:opacity-50">อนุมัติ</button>
+              <button disabled={busy} onClick={() => decide(row, 'rejected')} className="rounded-lg border border-rose-300 px-4 py-3 text-rose-800 disabled:opacity-50">ไม่อนุมัติ</button>
+            </div>
+          </div>
+        ))}
+      </section>
       {imageError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{imageError}</p>}
       {optionsError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">โหลดรายชื่อพนักงานไม่สำเร็จ: {optionsError} <button className="underline" onClick={() => setRevision((value) => value + 1)}>ลองใหม่</button></p>}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -153,7 +206,16 @@ export default function AttendancePage() {
                 {days.slice(week * 7, week * 7 + 7).map((date, index) => <td key={date || `empty-${index}`} className={`h-36 border p-2 align-top ${!date ? 'bg-gray-50' : date === today ? 'bg-blue-50' : ''}`}>
                   {date && <>
                     <p className="mb-2 text-sm font-semibold"><time dateTime={date}>{Number(date.slice(-2))}</time>{date === today && <span className="ml-2 rounded bg-blue-600 px-2 py-0.5 text-xs text-white">วันนี้</span>}</p>
-                    <div className="space-y-2">{grouped.get(date)?.map((record) => <AttendanceEntry key={record._id} record={record} />) || <p className="text-xs text-gray-400">ไม่มีรายการ</p>}</div>
+                    <div className="space-y-2">
+                      {monthly.filter(row => row.date === date).map(row => (
+                        <div key={row._id} className={'rounded-lg p-2 text-xs ' + dayOff[row.status].color}>
+                          <p className="break-words font-semibold">{employeeLabel(row)}</p>
+                          <p>{row.branch}</p><p>{dayOff[row.status].text}</p>
+                        </div>
+                      ))}
+                      {grouped.get(date)?.map(record => <AttendanceEntry key={record._id} record={record} />)}
+                      {!grouped.has(date) && !monthly.some(row => row.date === date) && <p className="text-xs text-gray-400">ไม่มีรายการ</p>}
+                    </div>
                   </>}
                 </td>)}
               </tr>)}</tbody>

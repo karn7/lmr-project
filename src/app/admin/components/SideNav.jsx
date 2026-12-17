@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 
 function SideNav({ collapsed }) {
+  const [showRateSubMenu, setShowRateSubMenu] = useState(false);
   const [showReportSubMenu, setShowReportSubMenu] = useState(false);
   const [showStockSubMenu, setShowStockSubMenu] = useState(false);
   const [showAuditSubMenu, setShowAuditSubMenu] = useState(false);
@@ -30,6 +31,16 @@ function SideNav({ collapsed }) {
         </li>
         <li>
           <Link
+            href={(process.env.NEXT_PUBLIC_BASE_PATH || "") + "/admin/branches"}
+            title="จัดการสาขา"
+            className="flex items-center gap-3 my-3 p-3 rounded-lg hover:bg-gray-100"
+          >
+            <span>🏢</span>
+            {!collapsed && <span>จัดการสาขา</span>}
+          </Link>
+        </li>
+        <li>
+          <Link
             href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/admin/attendance`}
             title="ปฏิทินลงเวลาพนักงาน"
             className="flex items-center gap-3 my-3 p-3 rounded-lg hover:bg-gray-100"
@@ -48,13 +59,45 @@ function SideNav({ collapsed }) {
           </Link>
         </li>
         <li>
-          <Link
-            href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/admin/rateadmin`}
-            className="flex items-center gap-3 my-3 p-3 rounded-lg hover:bg-gray-100"
+          <button
+            type="button"
+            aria-label="Rate"
+            aria-expanded={showRateSubMenu}
+            className="flex items-center gap-3 w-full text-left my-3 p-3 rounded-lg hover:bg-gray-100"
+            onClick={() => setShowRateSubMenu((open) => !open)}
           >
             <span>💱</span>
             {!collapsed && <span>Rate</span>}
-          </Link>
+            {!collapsed && (
+              <span className="ml-auto" aria-hidden="true">{showRateSubMenu ? '▲' : '▼'}</span>
+            )}
+          </button>
+          {showRateSubMenu && (
+            <ul className="ml-8 text-sm text-gray-700">
+              <li>
+                <Link
+                  href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/admin/rateadmin`}
+                  title="เรทปัจจุบัน"
+                  aria-label="เรทปัจจุบัน"
+                  className="flex items-center gap-3 my-2 p-2 rounded-lg hover:bg-gray-100"
+                >
+                  <span>💱</span>
+                  {!collapsed && <span>เรทปัจจุบัน</span>}
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/admin/rateadmin/compare`}
+                  title="เปรียบเทียบเรท"
+                  aria-label="เปรียบเทียบเรท"
+                  className="flex items-center gap-3 my-2 p-2 rounded-lg hover:bg-gray-100"
+                >
+                  <span>📊</span>
+                  {!collapsed && <span>เปรียบเทียบเรท</span>}
+                </Link>
+              </li>
+            </ul>
+          )}
         </li>
         <li>
           <button

@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import Navbar from "../components/AdminNav";
 import Footer from "../components/Footer";
 import Link from "next/link";
-import Image from "next/image";
+import { BranchPicker, RateInput, RateSave, useRateEditor } from "./RateEditor";
 import Container from "../components/Container";
 import { useSession } from "next-auth/react";
 import { redirect } from "next/navigation";
@@ -12,19 +12,17 @@ import DeleteBtn from "./DeleteBtn";
 import AdminLayout from "../components/AdminLayout";
 
 function RatethaiPage() {
-  const { data: session } = useSession();
-  if (!session) redirect(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/login`);
-  console.log(session);
-
-  if (session?.user?.role !== "admin") redirect(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/`);
-
+  const { data: session, status } = useSession();
+  const [branches, setBranches] = useState([]);
+  const [error, setError] = useState("");
+  const editor = useRateEditor(branches);
   const [postData, setPostData] = useState([]);
   const [expandedRow, setExpandedRow] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
 
   const getPosts = async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/posts`, {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/api/admin/rates`, {
         cache: "no-store",
       });
 
@@ -33,15 +31,19 @@ function RatethaiPage() {
       }
 
       const data = await res.json();
+      setBranches(data.branches);
       setPostData(data.posts);
     } catch (error) {
-      console.log("Error loading posts: ", error);
+      setError("โหลดเรทไม่สำเร็จ กรุณาโหลดหน้าใหม่");
     }
   };
 
   useEffect(() => {
-    getPosts();
-  }, []);
+    if (session?.user?.role === "admin") getPosts();
+  }, [session?.user?.role]);
+  if (status === "loading") return <p>กำลังโหลด...</p>;
+  if (!session) redirect((process.env.NEXT_PUBLIC_BASE_PATH || "") + "/login");
+  if (session.user.role !== "admin") redirect((process.env.NEXT_PUBLIC_BASE_PATH || "") + "/");
   const priorityOrder = ["USD", "GBP", "EUR"];
 
   const sortedPostData = [...postData].sort((a, b) => {
@@ -69,7 +71,7 @@ function RatethaiPage() {
         <AdminLayout session={session}>
           <div className="bg-white shadow-md rounded-lg p-5">
             <div className="flex justify-between items-start">
-              <div></div>
+              <h1 className="text-2xl font-semibold">อัตราแลกเปลี่ยน</h1>
               <div>
                 <Link
                   href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/create`}
@@ -80,8 +82,10 @@ function RatethaiPage() {
               </div>
             </div>
 
-            {/* Search Bar for Mobile */}
-            <div className="md:hidden mb-4">
+            <BranchPicker editor={editor} />
+            <p className="mb-3 text-sm text-gray-600">ปรับเรทซื้อขายไทยเฉพาะสาขาที่เลือก ข้อมูลสกุลเงินและเรทลาวใช้ร่วมกันทุกสาขา</p>
+            {error && <p role="alert" className="text-red-700">{error}</p>}
+            <div className="mb-4 max-w-md">
               <input
                 type="text"
                 value={searchTerm}
@@ -95,7 +99,7 @@ function RatethaiPage() {
               {postData && postData.length > 0 ? (
                 <>
                   {/* Desktop Table */}
-                  <div className="overflow-x-auto hidden md:table">
+                  <div className="overflow-x-auto hidden md:block">
                     <table className="min-w-full bg-white border border-gray-300 rounded-md">
                       <thead>
                         <tr className="bg-gray-100 text-left">
@@ -103,13 +107,14 @@ function RatethaiPage() {
                           <th className="py-2 px-4 border-b">หน่วย</th>
                           <th className="py-2 px-4 border-b">เรทซื้อ</th>
                           <th className="py-2 px-4 border-b">เรทขาย</th>
+                          <th className="py-2 px-4 border-b">เรทไทย</th>
                           <th className="py-2 px-4 border-b">เรทซื้อลาว</th>
                           <th className="py-2 px-4 border-b">เรทขายลาว</th>
                           <th className="py-2 px-4 border-b">จัดการ</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {sortedPostData.map((val, index, array) => {
+                        {filteredData.map((val, index, array) => {
                           const isFirstOfGroup =
                             index === 0 ||
                             val.title !== array[index - 1].title;
@@ -133,11 +138,12 @@ function RatethaiPage() {
                                 {val.content}
                               </td>
                               <td className="py-2 px-4 border-b">
-                                {val.buy}
+                                <RateInput editor={editor} row={val} field="buy" />
                               </td>
                               <td className="py-2 px-4 border-b">
-                                {val.sell}
+                                <RateInput editor={editor} row={val} field="sell" />
                               </td>
+                              <td className="py-2 px-4 border-b"><RateSave editor={editor} row={val} /></td>
                               <td className="py-2 px-4 border-b">
                                 {val.buylaos}
                               </td>
@@ -146,10 +152,10 @@ function RatethaiPage() {
                               </td>
                               <td className="py-2 px-4 border-b space-x-2">
                                 <Link
-                                  href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/admin/editrate/${val._id}`}
+                                  href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/admin/editrate/${val._id}?branch=${editor.branch?.code}`}
                                   className="bg-gray-500 text-white py-1 px-2 rounded-md text-sm"
                                 >
-                                  Edit
+                                  ข้อมูลกลาง / ลาว
                                 </Link>
                                 <DeleteBtn id={val._id} className="bg-red-600 text-white px-2 py-1 rounded text-xs" />
                               </td>
@@ -185,20 +191,21 @@ function RatethaiPage() {
                             <div
                               key={val._id}
                               className="border rounded p-4 shadow"
-                              onClick={() => setExpandedRow(expandedRow === val._id ? null : val._id)}
+                              onClick={e => { if (!e.target.closest("input,button,a")) setExpandedRow(expandedRow === val._id ? null : val._id); }}
                             >
                               <div><strong>หน่วย:</strong> {val.content}</div>
-                              <div><strong>เรทซื้อ:</strong> {val.buy}</div>
-                              <div><strong>เรทขาย:</strong> {val.sell}</div>
+                              <div><strong>เรทซื้อ:</strong> <RateInput editor={editor} row={val} field="buy" /></div>
+                              <div><strong>เรทขาย:</strong> <RateInput editor={editor} row={val} field="sell" /></div>
+                              <RateSave editor={editor} row={val} />
                               <div><strong>เรทซื้อลาว:</strong> {val.buylaos}</div>
                               <div><strong>เรทขายลาว:</strong> {val.selllaos}</div>
                               {expandedRow === val._id && (
                                 <div className="flex gap-2 mt-3">
                                   <Link
-                                    href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/admin/editrate/${val._id}`}
+                                    href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/admin/editrate/${val._id}?branch=${editor.branch?.code}`}
                                     className="bg-gray-500 text-white px-3 py-1 rounded text-sm"
                                   >
-                                    Edit
+                                    ข้อมูลกลาง / ลาว
                                   </Link>
                                   <DeleteBtn
                                     id={val._id}
